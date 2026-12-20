@@ -4,7 +4,7 @@ import { Pool, PoolClient } from "pg";
 import { createClient } from "@vercel/postgres";
 import { query, getClient } from "@/lib/db/client";
 import { updateUserBalance } from "@/lib/db/users";
-import { ensureTablesExist } from "@/lib/db";
+import { ensureTablesExist, getCurrencySettings } from "@/lib/db";
 
 const isVercel = process.env.VERCEL === "1";
 
@@ -37,6 +37,15 @@ export async function POST(req: Request) {
   let pgClient: DbClient | null = null;
 
   try {
+    await ensureTablesExist();
+    const currencySettings = await getCurrencySettings();
+    const currency = currencySettings.currencies.find(
+      (item) => item.code === currencySettings.activeCurrency
+    );
+    if (!currency) {
+      throw new Error("当前货币配置不存在");
+    }
+
     // 获取专用的事务客户端
     if (isVercel) {
       pgClient = client;
@@ -113,6 +122,7 @@ export async function POST(req: Request) {
       outputTokens,
       totalCost,
       newBalance,
+      currencySymbol: currency.symbol,
       message: "请求成功",
     });
   } catch (error) {
