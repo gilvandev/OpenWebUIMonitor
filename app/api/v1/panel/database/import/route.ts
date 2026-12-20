@@ -1,4 +1,4 @@
-import { pool } from "@/lib/db";
+import { ensureTablesExist, pool } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { PoolClient } from "pg";
 
@@ -13,6 +13,7 @@ export async function POST(req: Request) {
       throw new Error("无效的导入数据格式");
     }
 
+    await ensureTablesExist();
     // 获取数据库连接
     client = await pool.connect();
 
@@ -24,6 +25,32 @@ export async function POST(req: Request) {
       await client.query("TRUNCATE TABLE user_usage_records CASCADE");
       await client.query("TRUNCATE TABLE model_prices CASCADE");
       await client.query("TRUNCATE TABLE users CASCADE");
+
+      if (data.data.currencies?.length) {
+        for (const currency of data.data.currencies) {
+          await client.query(
+            `INSERT INTO currencies (code, name, symbol, usd_rate)
+             VALUES ($1, $2, $3, $4)
+             ON CONFLICT (code) DO UPDATE
+             SET name = EXCLUDED.name,
+                 symbol = EXCLUDED.symbol,
+                 usd_rate = EXCLUDED.usd_rate`,
+            [currency.code, currency.name, currency.symbol, currency.usd_rate]
+          );
+        }
+      }
+
+      const activeCurrency = data.data.active_currency || "CNY";
+      const activeCurrencyResult = await client.query(
+        `UPDATE currency_settings
+         SET active_currency_code = $1
+         WHERE id = 1
+           AND EXISTS (SELECT 1 FROM currencies WHERE code = $1)`,
+        [activeCurrency]
+      );
+      if (activeCurrencyResult.rowCount === 0) {
+        throw new Error("备份中的当前货币不存在");
+      }
 
       // 导入用户数据
       if (data.data.users?.length) {

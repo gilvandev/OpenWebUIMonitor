@@ -1,4 +1,4 @@
-import { pool } from "@/lib/db";
+import { ensureTablesExist, pool } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { PoolClient } from "pg";
 
@@ -6,6 +6,7 @@ export async function GET() {
   let client: PoolClient | null = null;
 
   try {
+    await ensureTablesExist();
     // 获取数据库连接
     client = await pool.connect();
 
@@ -17,6 +18,12 @@ export async function GET() {
     const records = await client.query(
       "SELECT * FROM user_usage_records ORDER BY id"
     );
+    const currencies = await client.query(
+      "SELECT code, name, symbol, usd_rate FROM currencies ORDER BY code"
+    );
+    const currencySettings = await client.query(
+      "SELECT active_currency_code FROM currency_settings WHERE id = 1"
+    );
 
     // 构建导出数据结构
     const exportData = {
@@ -26,6 +33,8 @@ export async function GET() {
         users: users.rows,
         model_prices: modelPrices.rows,
         user_usage_records: records.rows,
+        currencies: currencies.rows,
+        active_currency: currencySettings.rows[0].active_currency_code,
       },
     };
 
