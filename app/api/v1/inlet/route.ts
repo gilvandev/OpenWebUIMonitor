@@ -1,24 +1,32 @@
 import { NextResponse } from "next/server";
+import { query } from "@/lib/db/client";
+import { ensureTablesExist } from "@/lib/db";
 import { getOrCreateUser } from "@/lib/db/users";
-import { ensureTablesExist, getCurrencySettings } from "@/lib/db";
 
 export async function POST(req: Request) {
   try {
     const data = await req.json();
     await ensureTablesExist();
-    const user = await getOrCreateUser(data.user);
-    const currencySettings = await getCurrencySettings();
-    const currency = currencySettings.currencies.find(
-      (item) => item.code === currencySettings.activeCurrency
+    await getOrCreateUser(data.user);
+    const result = await query(
+      `SELECT users.balance, currency.symbol AS currency_symbol
+      FROM users
+      JOIN currency_settings AS settings ON settings.id = 1
+      JOIN currencies AS currency
+        ON currency.code = settings.active_currency_code
+      WHERE users.id = $1`,
+      [data.user.id]
     );
-    if (!currency) {
+
+    const user = result.rows[0];
+    if (!user) {
       throw new Error("当前货币配置不存在");
     }
 
     return NextResponse.json({
       success: true,
       balance: Number(user.balance),
-      currencySymbol: currency.symbol,
+      currencySymbol: user.currency_symbol,
       message: "请求成功",
     });
   } catch (error) {

@@ -35,7 +35,7 @@ export async function POST(
     await ensureTablesExist();
     const result = await query(
       `UPDATE users
-       SET balance = balance + CAST($1 AS DECIMAL(16, 6))
+       SET balance = balance + CAST($1 AS NUMERIC(40, 6))
        WHERE id = $2
        RETURNING id, balance`,
       [amount, params.id]

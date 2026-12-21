@@ -67,7 +67,7 @@ export async function ensureTablesExist() {
         email TEXT NOT NULL,
         name TEXT NOT NULL,
         role TEXT NOT NULL DEFAULT 'user',
-        balance DECIMAL(16, 6) NOT NULL DEFAULT 0,
+        balance NUMERIC(40, 6) NOT NULL DEFAULT 0,
         created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
@@ -77,8 +77,8 @@ export async function ensureTablesExist() {
       CREATE TABLE IF NOT EXISTS model_prices (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL,
-        input_price NUMERIC(10, 6) DEFAULT 60,
-        output_price NUMERIC(10, 6) DEFAULT 60,
+        input_price NUMERIC(40, 6) DEFAULT 60,
+        output_price NUMERIC(40, 6) DEFAULT 60,
         updated_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
       );
     `);
@@ -93,8 +93,8 @@ export async function ensureTablesExist() {
         model_name VARCHAR(255) NOT NULL,
         input_tokens INTEGER NOT NULL,
         output_tokens INTEGER NOT NULL,
-        cost DECIMAL(10, 4) NOT NULL,
-        balance_after DECIMAL(10, 4) NOT NULL,
+        cost NUMERIC(40, 6) NOT NULL,
+        balance_after NUMERIC(40, 6) NOT NULL,
         FOREIGN KEY (user_id) REFERENCES users(id)
       );
     `);
@@ -104,7 +104,9 @@ export async function ensureTablesExist() {
         code VARCHAR(10) PRIMARY KEY,
         name VARCHAR(100) NOT NULL,
         symbol VARCHAR(10) NOT NULL,
-        usd_rate NUMERIC(18, 8) NOT NULL CHECK (usd_rate > 0)
+        usd_rate NUMERIC(18, 8) NOT NULL CHECK (usd_rate > 0),
+        CONSTRAINT currencies_usd_rate_unit_check
+          CHECK (UPPER(BTRIM(code)) <> 'USD' OR usd_rate = 1)
       );
     `);
 
@@ -127,6 +129,67 @@ export async function ensureTablesExist() {
       INSERT INTO currency_settings (id, active_currency_code)
       VALUES (1, 'CNY')
       ON CONFLICT (id) DO NOTHING;
+    `);
+
+    await client.query(`
+      DO $$
+      BEGIN
+        PERFORM pg_advisory_xact_lock(983701, 1);
+
+        UPDATE currencies
+        SET usd_rate = 1
+        WHERE UPPER(BTRIM(code)) = 'USD' AND usd_rate <> 1;
+
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conname = 'currencies_usd_rate_unit_check'
+            AND conrelid = 'currencies'::regclass
+        ) THEN
+          ALTER TABLE currencies
+          ADD CONSTRAINT currencies_usd_rate_unit_check
+            CHECK (UPPER(BTRIM(code)) <> 'USD' OR usd_rate = 1);
+        END IF;
+      END $$;
+
+      DO $$
+      BEGIN
+        PERFORM pg_advisory_xact_lock(983701, 1);
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'users'
+            AND column_name = 'balance'
+            AND (numeric_precision < 40 OR numeric_scale < 6)
+        ) THEN
+          ALTER TABLE users ALTER COLUMN balance TYPE NUMERIC(40, 6);
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'model_prices'
+            AND column_name IN ('input_price', 'output_price')
+            AND (numeric_precision < 40 OR numeric_scale < 6)
+        ) THEN
+          ALTER TABLE model_prices
+            ALTER COLUMN input_price TYPE NUMERIC(40, 6),
+            ALTER COLUMN output_price TYPE NUMERIC(40, 6);
+        END IF;
+
+        IF EXISTS (
+          SELECT 1 FROM information_schema.columns
+          WHERE table_schema = current_schema()
+            AND table_name = 'user_usage_records'
+            AND column_name IN ('cost', 'balance_after')
+            AND (numeric_precision < 40 OR numeric_scale < 6)
+        ) THEN
+          ALTER TABLE user_usage_records
+            ALTER COLUMN cost TYPE NUMERIC(40, 6),
+            ALTER COLUMN balance_after TYPE NUMERIC(40, 6);
+        END IF;
+      END $$;
     `);
 
     console.log("确保所有表已创建");
@@ -239,8 +302,8 @@ export async function setActiveCurrency(code: string) {
       );
       await client.query(
         `UPDATE user_usage_records
-         SET cost = ROUND(cost * ($1::NUMERIC / $2::NUMERIC), 4),
-             balance_after = ROUND(balance_after * ($1::NUMERIC / $2::NUMERIC), 4)`,
+         SET cost = ROUND(cost * ($1::NUMERIC / $2::NUMERIC), 6),
+             balance_after = ROUND(balance_after * ($1::NUMERIC / $2::NUMERIC), 6)`,
         [new_rate, current_rate]
       );
       await client.query(
@@ -301,8 +364,8 @@ export async function updateModelPrice(
     const result = await client.query<ModelPrice>(
       `UPDATE model_prices 
        SET 
-         input_price = CAST($2 AS NUMERIC(10,6)),
-         output_price = CAST($3 AS NUMERIC(10,6)),
+         input_price = CAST($2 AS NUMERIC(40,6)),
+         output_price = CAST($3 AS NUMERIC(40,6)),
          updated_at = CURRENT_TIMESTAMP
        WHERE id = $1
        RETURNING *`,

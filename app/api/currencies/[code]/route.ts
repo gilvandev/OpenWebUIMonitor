@@ -26,6 +26,7 @@ export async function PUT(
     const name = typeof body.name === "string" ? body.name.trim() : "";
     const symbol = typeof body.symbol === "string" ? body.symbol.trim() : "";
     const usdRate = body.usd_rate;
+    const code = params.code.toUpperCase();
 
     if (
       !name ||
@@ -36,13 +37,14 @@ export async function PUT(
       !Number.isFinite(usdRate) ||
       usdRate <= 0 ||
       usdRate >= 10_000_000_000 ||
-      Number(usdRate.toFixed(8)) !== usdRate
+      Number(usdRate.toFixed(8)) !== usdRate ||
+      (code === "USD" && usdRate !== 1)
     ) {
       return NextResponse.json({ error: "无效的货币数据" }, { status: 400 });
     }
 
     await ensureTablesExist();
-    const currency = await updateCurrency(params.code.toUpperCase(), {
+    const currency = await updateCurrency(code, {
       name,
       symbol,
       usd_rate: usdRate,

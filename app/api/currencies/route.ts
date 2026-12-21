@@ -6,6 +6,8 @@ import {
 } from "@/lib/db";
 import { isAdminRequest } from "@/lib/admin-auth";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   try {
     await ensureTablesExist();
@@ -50,7 +52,8 @@ export async function POST(request: NextRequest) {
       !Number.isFinite(usdRate) ||
       usdRate <= 0 ||
       usdRate >= 10_000_000_000 ||
-      Number(usdRate.toFixed(8)) !== usdRate
+      Number(usdRate.toFixed(8)) !== usdRate ||
+      (code === "USD" && usdRate !== 1)
     ) {
       return NextResponse.json({ error: "无效的货币数据" }, { status: 400 });
     }

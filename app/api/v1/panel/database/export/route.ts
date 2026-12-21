@@ -2,13 +2,21 @@ import { ensureTablesExist, pool } from "@/lib/db";
 import { NextResponse } from "next/server";
 import { PoolClient } from "pg";
 
+export const dynamic = "force-dynamic";
+
 export async function GET() {
   let client: PoolClient | null = null;
+  let transactionStarted = false;
 
   try {
     await ensureTablesExist();
     // 获取数据库连接
     client = await pool.connect();
+
+    await client.query(
+      "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"
+    );
+    transactionStarted = true;
 
     // 获取所有表的数据
     const users = await client.query("SELECT * FROM users ORDER BY id");
@@ -38,6 +46,9 @@ export async function GET() {
       },
     };
 
+    await client.query("COMMIT");
+    transactionStarted = false;
+
     // 设置响应头
     const headers = new Headers();
     headers.set("Content-Type", "application/json");
@@ -53,6 +64,13 @@ export async function GET() {
     });
   } catch (error) {
     console.error("导出数据库失败:", error);
+    if (client && transactionStarted) {
+      try {
+        await client.query("ROLLBACK");
+      } catch (rollbackError) {
+        console.error("导出数据库事务回滚失败:", rollbackError);
+      }
+    }
     return NextResponse.json({ error: "导出数据库失败" }, { status: 500 });
   } finally {
     if (client) {
